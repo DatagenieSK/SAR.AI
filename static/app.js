@@ -503,7 +503,7 @@
     header.className = "msg-header";
     const author = document.createElement("span");
     author.className = "msg-author";
-    author.textContent = "AURA";
+    author.textContent = "SAR.AI";
     const tag = document.createElement("span");
     tag.className = "msg-ai-tag";
     tag.textContent = "AI Assistant";
@@ -672,7 +672,7 @@
       }
     } catch {
       failed = true;
-      fullText = "Could not reach AURA backend. Check that app.py and Ollama are running, then try again.";
+      fullText = "Could not reach SAR.AI backend. Check that app.py and Ollama are running, then try again.";
       row.classList.add("is-error");
       body.textContent = fullText;
       setOrbState("error", "Connection error");

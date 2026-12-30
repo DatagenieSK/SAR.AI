@@ -1,9 +1,10 @@
-"""Live local benchmark. Pages are review targets, not answer keys."""
+"""Live local benchmark with a source-integrity check and redacted output."""
 import json
 import os
 import time
 import sys
 import app
+from pathlib import Path
 
 CASES = [
     ("A colleague asked me for a favour.", 0, "He invited me to come over and chill. I'm unsure what he meant.", 0),
@@ -85,20 +86,31 @@ if __name__ == "__main__":
         if len(sys.argv)>2 and str(i) not in sys.argv[2:]:
             continue
         history = []
-        for question, target in thread:
+        for turn, (question, target) in enumerate(thread, 1):
             start = time.monotonic()
             response = client.post("/ask", auth=("test",app.PASSWORD), json={
                 "question": question, "history": history, "model": model})
             events = [json.loads(line) for line in response.data.splitlines()]
             data = events[-1]
             answer = "".join(event.get("token", "") for event in events) or data.get("error", "")
-            pages = [c["page"] for c in data.get("pages",[])]
-            line = json.dumps({"case": i, "turn": len(history) + 1, "question": question,
+            excerpts = data.get("pages", [])
+            pages = sorted({c["page"] for c in excerpts})
+            source_integrity = all(c["text"] in app.manual_page(c["page"]) for c in excerpts)
+            line = json.dumps({"case": i, "turn": turn, "question": question,
                                "target": target, "pages": pages,
                                "seconds": round(time.monotonic() - start, 2),
-                               "answer": answer, "error": data.get("error")})
+                               "source_integrity": source_integrity,
+                               "disposition": ("error" if data.get("error") else
+                                               "excerpts_only" if pages and answer.startswith("I couldn’t confirm") else
+                                               "cited" if pages else
+                                               "declined" if answer.startswith("I couldn’t confirm") else "other"),
+                               "error": data.get("error")})
             print(line, flush=True)
             if output := os.environ.get("AURA_BENCHMARK_OUTPUT"):
                 with open(output, "a", encoding="utf-8") as log:
                     print(line, file=log)
-            history.append({"question":question,"answer":answer})
+            if review_output := os.environ.get("SAR_REVIEW_OUTPUT"):
+                with Path(review_output).open("a", encoding="utf-8") as log:
+                    print(json.dumps({**json.loads(line), "reply": answer}), file=log)
+            if not data.get("error"):
+                history.append({"question": question, "answer": answer})

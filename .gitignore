@@ -1,6 +1,10 @@
 *.pdf
 index.json
 index.tmp
+phase1-raw-review.jsonl
+phase1-scorecard.csv
+phase0-*-scorecard.jsonl
+phase0-scorecard.jsonl
 venv/
 .venv/
 __pycache__/
@@ -8,3 +12,11 @@ __pycache__/
 .env
 .env.*
 .DS_Store
+clause-index.json
+clause-index.tmp
+phase2-*-review.jsonl
+phase2-raw-review.jsonl
+phase2-scorecard.csv
+phase2-regression-scorecard.csv
+phase2-remaining-scorecard.csv
+phase2-condition-scorecard.csv
