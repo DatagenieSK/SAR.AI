@@ -14,7 +14,7 @@ PAGES = ""  # e.g. "42-80, 170-180" (PDF viewer page numbers). Empty = all pages
 INDEX = ROOT / "index.json"
 EMBED = "nomic-embed-text"
 MODELS = {"qwen2.5:7b": "Verified excerpts"}
-LEGACY_FAST_MODEL = "hf.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF:Q8_0"
+TEXT_MODEL = next(iter(MODELS))
 SIZE, OVERLAP, TOP_K = 900, 150, 5
 HISTORY_LIMIT = 4
 PASSWORD = os.environ.get("HR_PASSWORD")
@@ -184,154 +184,20 @@ def clause_index():
     ))
 
 
-GROUP_ACTIVITY = re.compile(r"\b(?:picnics?|(?:team|staff|office|department)\s+(?:lunch(?:es)?|meals?|dinners?|outings?))\b", re.I)
-EXPENSE_REQUEST = re.compile(r"\b(?:expenses?|fund\w*|pay\w*|paid|reimburse\w*|"
-                             r"budgets?|approv\w*|authoriz\w*|authoris\w*|book\w*|buy|costs?)\b", re.I)
-DECLINE_REQUEST = re.compile(
-    r"\b(?:declin\w*|say no|turn (?:him|her|them|it|that|this) down)\b", re.I
+VALID_LABELS = ("policy", "complaint", "draft", "private_draft", "listen", "unclear")
+ROUTE_FORMAT = {
+    "type": "object",
+    "properties": {
+        "label": {"type": "string", "enum": list(VALID_LABELS)},
+        "standalone_question": {"type": "string"},
+        "has_private_details": {"type": "boolean"},
+    },
+    "required": ["label", "standalone_question", "has_private_details"],
+}
+CONSIDERATE_OPENING = (
+    "I’m sorry you’re dealing with this. You can speak privately with HR "
+    "or the relevant committee about your options."
 )
-WORDING_REQUEST = re.compile(r"\b(?:how (?:can|do|should) i|help me|write|draft|word\w*|"
-                             r"politely|politest|polite|respectfully|reply|respond|say no)\b", re.I)
-
-LTC_TOPIC = re.compile(r"\b(?:LTC|leave travel concession)\b", re.I)
-DUTY_TRAVEL_TOPIC = re.compile(r"\b(?:domestic|official|normal|duty)\s+(?:official\s+|duty\s+)?(?:travel|trip)\b", re.I)
-COMPLAINT_TOPIC = re.compile(r"\b(?:sexual harassment|sexual favou?rs?|ICC|CMGI|complaint)\b", re.I)
-DEADLINE_TOPIC = re.compile(r"\b(?:deadline|due|late|when|how (?:long|soon)|within|in time|overdue)\b", re.I)
-
-
-def procedure_scope(question, previous):
-    """Resolve the policy family before ranking its clauses."""
-    context = question + " " + previous
-    if re.search(r"\b(?:CEA|children(?:'s)? education allowance)\b", question, re.I) and re.search(
-        r"\b(?:school|eligible|eligibility|amount|rate)\b", question, re.I
-    ):
-        return "CHILDREN EDUCATION ALLOWANCE"
-    if re.search(r"\bresign\w*\b", context, re.I) and re.search(r"\bnotice\b", question, re.I):
-        return "RESIGNATIONS"
-    if re.search(r"\b(?:travel plan|changing the route|change (?:the )?route)\b", question, re.I):
-        return "SANCTION"
-    if re.search(r"\bcommut\w*\b", context, re.I) and re.search(r"\bhow much\b", question, re.I):
-        return "LEAVE TYPE 4: COMMUTED LEAVE"
-    if re.search(r"\b(?:department head|hod)\b", question, re.I) and re.search(
-        r"\b(?:unfairly|grievance|spoke to my supervisor)\b", context, re.I
-    ):
-        return "PROCESS & PROCEDURE:"
-    if re.search(r"\bchild care centre\b", context, re.I) and re.search(r"\bfacilities\b", question, re.I):
-        return "CHAPTER 16 WELFARE ACTIVITIES"
-    if re.search(r"\bretaliation\b", question, re.I):
-        return "PROTECTION AGAINST VICTIMIZATION"
-    if re.search(r"\b(?:current availability|separate benefit|home gym)\b", question, re.I):
-        return None
-    if re.search(r"\b(?:check|view|understand)\b.*\bbalance\b", question, re.I):
-        return "CHAPTER 20 ENTERPRISE RESOURCE PLANNING (ERP)"
-    if re.search(r"\b(?:punch|attendance)\b", context, re.I) and re.search(
-        r"\b(?:balance|deduct\w*|relevant section)\b", question, re.I
-    ):
-        return "LEAVE AND ATTENDANCE"
-    if re.search(r"\bgrievance\b", context, re.I):
-        return "PROCESS & PROCEDURE:"
-    if re.search(r"\bencash\w*\b", context, re.I):
-        return "ENCASHMENT OF EARNED LEAVE"
-    if re.search(r"\b(?:ticket|flight|train|booking)\b", question, re.I) and re.search(
-        r"\bproof\b", context, re.I
-    ) and not LTC_TOPIC.search(context):
-        return "PROOF OF TRAVEL TO BE SUBMITTED"
-    if re.search(r"\bpunch\b", question, re.I):
-        return "LEAVE AND ATTENDANCE"
-    if re.search(r"\bearned leave\b", question, re.I) and re.search(
-        r"\b(?:carry|accumulat\w*|same way)\b", context, re.I
-    ):
-        return "LEAVE TYPE 2: EARNED LEAVE"
-    inherited_casual = re.search(r"\bcasual leave\b", previous, re.I) and re.search(
-        r"\b(?:at once|at a time|per request|unused|carry|keep|join\w*)\b", question, re.I
-    ) and not re.search(r"\b(?:earned|maternity|paternity|adoption|commuted|extraordinary|sick|half[ -]pay)\s+leave\b",
-                        question, re.I)
-    if (re.search(r"\bcasual leave\b", question, re.I) or inherited_casual) and not re.search(r"\bpunch\b", context, re.I):
-        return "LEAVE TYPE 1: CASUAL LEAVE"
-    if not re.search(r"\b(?:casual|earned|paternity|maternity|adoption)\b", question, re.I):
-        if re.search(r"\bmaternity\b", previous, re.I):
-            return "LEAVE TYPE 6: MATERNITY LEAVE"
-        if re.search(r"\badopt\w*\b", previous, re.I):
-            return "LEAVE TYPE 8: LEAVE TO FEMALE EMPLOYEES ON ADOPTION OF CHILD"
-    if re.search(r"\b(?:inquiry|respondent|retaliation|victimi[sz]ation)\b", question, re.I) or (
-        re.search(r"\b(?:reply|respond|they)\b", question, re.I)
-        and re.search(r"\b(?:inquiry|respondent)\b", previous, re.I)
-    ):
-        return None
-    if DUTY_TRAVEL_TOPIC.search(question):
-        travel_section = "SUBMISSION OF CLAIM"
-    elif LTC_TOPIC.search(question):
-        travel_section = "LEAVE TRAVEL CONCESSION"
-    elif DEADLINE_TOPIC.search(question) or re.search(r"\badvance\b", question, re.I):
-        if DUTY_TRAVEL_TOPIC.search(previous):
-            travel_section = "SUBMISSION OF CLAIM"
-        elif LTC_TOPIC.search(previous):
-            travel_section = "LEAVE TRAVEL CONCESSION"
-        else:
-            travel_section = None
-    else:
-        travel_section = None
-    if travel_section and (
-        DEADLINE_TOPIC.search(question)
-        or re.search(r"\b(?:advance|settle\w*)\b", question, re.I)
-    ):
-        return travel_section
-    if COMPLAINT_TOPIC.search(question + " " + previous) and (
-        DEADLINE_TOPIC.search(question)
-        or re.search(r"\b(?:steps|report|fil\w*|writ\w*|assistance)\b", question, re.I)
-    ) and not re.search(r"\bgrievance\b", question + " " + previous, re.I):
-        return "THE PROCESS FOR MAKING A COMPLAINT"
-    if re.search(r"\bsexual (?:favou?rs?|harassment)\b", question, re.I) or (
-        re.search(r"\b(?:date with|go on a date|go out with)\b", question, re.I)
-        and re.search(r"\b(?:supervisor|manager|boss|shift|promotion)\b", question, re.I)
-    ):
-        return "DEFINITIONS (FOR THE PURPOSE OF CMGI)"
-    return None
-
-
-def procedure_query(question, section, previous):
-    if section == "CHILDREN EDUCATION ALLOWANCE":
-        return question + " recognised school monthly fixed reimbursement amount per child"
-    if section == "SANCTION":
-        return question + " deviation in proposed travel plan revised travel sanction same sanctioning authority"
-    if section == "RESIGNATIONS":
-        return question + " employees resign provisions contained appointment letter"
-    if section == "LEAVE TYPE 4: COMMUTED LEAVE":
-        return question + " commuted leave not exceeding half due twice days debited"
-    if section == "CHAPTER 16 WELFARE ACTIVITIES":
-        return question + " Child Care Centre playing area separate facility children nap"
-    if section == "LEAVE TYPE 2: EARNED LEAVE":
-        return question + " earned leave accumulation ceiling"
-    if section.startswith("CHAPTER 20 "):
-        return question + " Employee Self Service Leave Management check the leave balance"
-    if section == "LEAVE AND ATTENDANCE":
-        return question + " missed punch two permissible instances half-day Casual Leave insufficient CL balance Earned Leave"
-    if section == "LEAVE TYPE 1: CASUAL LEAVE":
-        if re.search(r"\b(?:at once|at a time|per request)\b", question, re.I):
-            return question + " casual leave at a time maximum"
-        if re.search(r"\bjoin\w*\b", question, re.I):
-            return question + " midyear joining proportionate leave"
-        if re.search(r"\b(?:carry|unused|lapse)\b", question + " " + previous, re.I):
-            return question + " unavailed leave lapse calendar year accumulated carry forward"
-    if section == "PROOF OF TRAVEL TO BE SUBMITTED":
-        return question + " travel agents bills forwarded Transport Section ticket evidence"
-    if section == "PROCESS & PROCEDURE:" and re.search(r"\bfirst\b", question, re.I):
-        return question + " first instance submit grievance in writing supervisor head of department"
-    if section == "DEFINITIONS (FOR THE PURPOSE OF CMGI)":
-        return question + " definition unwanted conduct sexual favours preferential treatment quid pro quo"
-    if section == "THE PROCESS FOR MAKING A COMPLAINT":
-        if DEADLINE_TOPIC.search(question):
-            return question + " written complaint time limit extend date incident receipt"
-        if re.search(r"\b(?:help|assistance|writ\w*)\b", question, re.I):
-            return question + " assistance making complaint in writing"
-        return question + " submit written complaint"
-    if section == "SUBMISSION OF CLAIM":
-        return question + " domestic travel reimbursement submission late claim recovery sanctioning authority"
-    if section == "LEAVE TRAVEL CONCESSION":
-        if re.search(r"\b(?:without|no)\b", question, re.I):
-            return question + " when no advance taken submit claim from completion return journey"
-        return question + " settle claim advance taken return journey"
-    return question
 
 
 def complete_condition(text, page):
@@ -345,125 +211,212 @@ def complete_condition(text, page):
     return body[start:end + qualifier.end()] if qualifier else text
 
 
-def communication_request(question):
-    if re.search(r"\b(?:draft|compose|rewrite|write (?:a |an |me )?|in writing|word(?:ing)?|make it shorter|set a boundary)\b", question, re.I):
-        return True
-    if re.search(r"\b(?:listen|do not want advice|don't want advice|what did you understand|informally|what should i tell)\b",
-                 question, re.I):
-        return True
-    if re.search(r"\bwhat can i ask\b|\bpolicy on that\b|\b(?:invited|invitation)\b.*\bunsure\b", question, re.I):
-        return True
-    return bool(re.search(
-        r"^(?:my (?:pay looks lower|leave request was rejected|mother is hospitalized|manager asked)|"
-        r"two colleagues keep excluding|i think i was treated unfairly|i already spoke|"
-        r"the difference appears|i have not been given a reason|a coworker keeps messaging|"
-        r"i need to leave early|i want to raise a complaint but)\b", question, re.I
-    ))
-
-
-def communication_reply(question, turns):
-    facts = [turn["employee"] for turn in turns]
-    drafting = re.search(r"\b(?:draft|compose|rewrite|write|in writing|make it shorter|set a boundary|what can i ask)\b",
-                         question, re.I)
-    privacy = re.search(r"\bwithout mentioning\b|\bwhat should i tell my manager\b", question, re.I)
-    if privacy:
-        facts = [re.sub(r"\bmy mother is hospitalized\b", "a family matter", fact, flags=re.I)
-                 for fact in facts]
-    task = {
-        "earlier_employee_messages": facts,
-        "latest_request": question,
+def route_request(question, turns):
+    """Classify the request, detect private details, and resolve pronouns using a single 7B JSON call."""
+    history_lines = [
+        f"Employee: {t['employee']}\nAssistant: {t['assistant']}" for t in turns[-2:]
+    ]
+    payload = {
+        "earlier_conversation": history_lines,
+        "latest_message": question,
     }
-    if turns and re.search(r"\bmake it shorter\b", question, re.I):
-        task["previous_draft"] = turns[-1]["assistant"]
-    instruction = (
-        "Write the actual message the employee can send. Begin the draft with its first sentence. "
-        "Do not repeat the employee's question, label it Employee, or explain how to write it. "
-        if drafting else
-        "Reply directly to the employee. Briefly acknowledge the specific situation they described. "
-    )
-    if drafting and any(COMPLAINT_TOPIC.search(fact) for fact in facts):
-        instruction += (
-            "Address complaint assistance to HR or the committee, rather than to the person "
-            "the complaint concerns. Never invent an example incident. "
+    try:
+        result = ollama.chat(
+            model=TEXT_MODEL,
+            format=ROUTE_FORMAT,
+            keep_alive="15m",
+            options={"num_ctx": 4096, "num_predict": 120, "temperature": 0},
+            messages=[
+                {"role": "system", "content": (
+                    "Classify the employee's latest_message into one label, rewrite it as a "
+                    "self-contained standalone_question using earlier_conversation only to resolve "
+                    "pronouns or references, and set has_private_details.\n"
+                    "Labels:\n"
+                    "- policy: asking about HR rules, leave, travel, benefits, pay, attendance, or procedures.\n"
+                    "- complaint: reporting or asking about harassment, misconduct, unfair treatment, "
+                    "grievance, retaliation, or feeling unsafe/uncomfortable at work.\n"
+                    "- private_draft: asking to write/draft a message while hiding, omitting, or not sharing medical, health, or personal details/reasons.\n"
+                    "- draft: asking to write, rewrite, or word a message, email, or letter when not asking to hide medical or personal details.\n"
+                    "- listen: sharing feelings or a situation without asking a policy question or for a draft.\n"
+                    "- unclear: too vague or incomplete to know what policy or help is needed.\n"
+                    "has_private_details: true if latest_message or earlier_conversation mentions "
+                    "medical, health, illness, hospitalization, or sensitive personal details; false otherwise."
+                )},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ],
         )
-    if drafting and re.search(r"\b(?:payslip|deduction)\b", question, re.I):
-        instruction += (
-            "Ask about the affected period and deduction using placeholders when unspecified. "
-            "Do not invent a line-item name or a month. "
-        )
-    if privacy and drafting:
-        instruction += (
-            "Address the manager directly. Ask for time off on placeholder dates and refer "
-            "only to a family matter. "
-        )
-    if not drafting and re.search(r"\bunsure what .* meant\b", question, re.I):
-        instruction += (
-            "Ask what about the exchange felt unclear or uncomfortable. "
-            "Do not assume the employee wants to accept the invitation or contact the other person. "
-        )
-    if drafting and re.search(r"\bdraft a request for assistance\b", question, re.I) and COMPLAINT_TOPIC.search(" ".join(facts)):
-        instruction += (
-            "Write a neutral request for a private meeting to ask about help putting the concern in "
-            "writing. Leave incident details as [brief details to share]. Do not say the employee "
-            "has decided to file. Do not characterize the conduct. "
-        )
-    if re.search(r"\bneed time off\b", question, re.I):
-        instruction += "Acknowledge the family situation and ask what dates or how much time the employee needs. "
-    if re.search(r"\balready spoke to my supervisor\b", question, re.I):
-        instruction += "Suggest noting the response and asking HR or the department head about next steps if unresolved. "
-    if re.search(r"\bpolicy on that\b", question, re.I):
-        instruction += "Say that the available information does not establish a policy violation. Ask what the messages contain or how they affect work. "
-    if re.search(r"\bcommittee before filing\b", question, re.I):
-        instruction += "Provide suggested questions about available protection, confidentiality and how reporting would work. Do not promise any of them. "
-    if re.search(r"\bneed to leave early\b", question, re.I):
-        instruction += "Suggest asking the supervisor for permission and stating the intended departure time. "
-    if drafting and re.search(r"\bset a boundary\b", question, re.I):
-        instruction += (
-            "Write one first-person preference about when the employee is available to respond. "
-            "Keep it polite and self-contained. Avoid saying the other person broke a rule. "
-        )
-    result = ollama.chat(model=next(iter(MODELS)),
-        keep_alive="15m", options={"num_ctx": 4096, "num_predict": 125, "temperature": 0},
+        parsed = json.loads(result["message"]["content"])
+        if not isinstance(parsed, dict):
+            return "policy", question, True
+        label = parsed.get("label")
+        standalone = parsed.get("standalone_question")
+        has_private = parsed.get("has_private_details")
+        if not isinstance(has_private, bool):
+            has_private = True
+        if label not in VALID_LABELS:
+            return "policy", question, True
+        if not isinstance(standalone, str) or not standalone.strip():
+            standalone = question
+        return label, standalone.strip()[:500], has_private
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        return "policy", question, True
+
+
+def search_policy(query_text):
+    """Hybrid search across the staff manual using one uniform relevance threshold."""
+    vector = embed(["search_query: " + query_text])[0]
+    ranked = clause_index().rank(query_text, vector)
+    passages = []
+    for candidate, semantic, lex in ranked:
+        if semantic < 0.64 or (lex <= 0 and semantic < 0.73):
+            continue
+        if candidate["text"] not in manual_page(candidate["page"]):
+            continue
+        excerpt = {
+            "page": candidate["page"],
+            "text": complete_condition(candidate["text"], candidate["page"]),
+        }
+        if excerpt not in passages:
+            passages.append(excerpt)
+        if len(passages) == 3:
+            break
+    return passages
+
+
+def reflect_briefly(question, turns):
+    """Reflect briefly on what the employee shared, without advice or policy claims."""
+    result = ollama.chat(
+        model=TEXT_MODEL,
+        keep_alive="15m",
+        options={"num_ctx": 4096, "num_predict": 100, "temperature": 0},
         messages=[
             {"role": "system", "content": (
-                instruction + "You help employees communicate. Respond directly and briefly to the latest request. "
-                "For wording or drafting, give a short ready-to-use message from the employee's perspective. "
-                "Use their actual situation, omit private medical details and use placeholders for missing details. "
-                "For listening, reflect the specific issue and feeling without advice or a solution. When "
-                "asked what you understood, paraphrase only what they actually shared. For a concern, "
-                "offer one concrete next step, or ask one specific question if facts are needed. For a pay "
-                "discrepancy, suggest checking the payslip and asking payroll to explain the line item. For "
-                "time off or an early departure, offer wording that asks for permission and omits private "
-                "family medical details. When asked what to ask someone, give actual questions to use. "
-                "Do not state policy, "
-                "approval, entitlement, numbers, deadlines or legal claims. Do not diagnose or assume intent."
+                "Reflect briefly and empathetically on what the employee shared in 1-2 short sentences. "
+                "Do not give advice, do not suggest actions, and do not make any policy claims."
             )},
-            {"role": "user", "content": json.dumps(task, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps({
+                "earlier": [t["employee"] for t in turns[-2:]],
+                "latest": question,
+            }, ensure_ascii=False)},
         ],
     )
-    answer = result["message"]["content"].strip()
-    if re.search(r"\bpolicy on that\b", question, re.I) and re.search(
-        r"\b(?:messages?|messaging)\b", " ".join(facts), re.I
-    ) and re.search(
-        r"\b(?:policy violation|violates? (?:a |the )?policy)\b", answer, re.I
-    ):
-        return (
-            "I couldn’t verify how the staff manual applies from the timing alone. "
-            "What about the messages concerns you most, their timing, their content, or their impact on your work?"
+    return result["message"]["content"].strip() or "I hear you. Take your time—I’m here to listen."
+
+
+def ask_clarifying_question(question, turns):
+    """Ask one short clarifying question when the request is unclear."""
+    result = ollama.chat(
+        model=TEXT_MODEL,
+        keep_alive="15m",
+        options={"num_ctx": 4096, "num_predict": 80, "temperature": 0},
+        messages=[
+            {"role": "system", "content": (
+                "Ask exactly one short, polite clarifying question to understand what the employee "
+                "needs help with. Do not state any HR policy or give advice."
+            )},
+            {"role": "user", "content": json.dumps({
+                "earlier": [t["employee"] for t in turns[-2:]],
+                "latest": question,
+            }, ensure_ascii=False)},
+        ],
+    )
+    return result["message"]["content"].strip() or "Could you share a bit more about what you need help with? You can leave out names."
+
+
+PRIVATE_DRAFT_TEMPLATE = (
+    "Subject: [Request subject]\n\n"
+    "Hello [Recipient name],\n\n"
+    "I am writing to request [time off / an adjustment / a brief meeting] on [date(s) or timeframe] "
+    "due to a personal matter. Please let me know if you need any further scheduling details.\n\n"
+    "Thank you,\n"
+    "[Your name]"
+)
+
+
+SUPPORT_FORMAT = {
+    "type": "object",
+    "properties": {"supported": {"type": "boolean"}},
+    "required": ["supported"],
+}
+
+
+def summarize_quotes(question, passages):
+    """Write one plain-language sentence answering the question from the retrieved quotes alone."""
+    quotes_text = [p["text"] for p in passages]
+    result = ollama.chat(
+        model=TEXT_MODEL,
+        keep_alive="15m",
+        options={"num_ctx": 4096, "num_predict": 80, "temperature": 0},
+        messages=[
+            {"role": "system", "content": (
+                "Write exactly one plain-language sentence that answers the question using ONLY the "
+                "provided quotes. Do not add any facts, rules, or numbers not in the quotes. "
+                "If the quotes do not directly answer the question, state only what the quotes say."
+            )},
+            {"role": "user", "content": json.dumps({
+                "question": question,
+                "quotes": quotes_text,
+            }, ensure_ascii=False)},
+        ],
+    )
+    return result["message"]["content"].strip()
+
+
+def verify_summary(sentence, question, passages):
+    """Confirm every number is in a quote and a second check verifies support and yes/no direction."""
+    if not sentence:
+        return False
+    quotes_joined = " ".join(p["text"] for p in passages)
+    quote_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", quotes_joined))
+    sentence_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", sentence))
+    if not sentence_numbers <= quote_numbers:
+        return False
+    try:
+        result = ollama.chat(
+            model=TEXT_MODEL,
+            format=SUPPORT_FORMAT,
+            keep_alive="15m",
+            options={"num_ctx": 4096, "num_predict": 30, "temperature": 0},
+            messages=[
+                {"role": "system", "content": (
+                    "Decide whether candidate_sentence is completely supported by quotes alone. "
+                    "Check that any yes/no, allowed/not-allowed, or can/cannot direction matches the "
+                    "quotes, and no extra facts or conditions are added. Return JSON {\"supported\": true} "
+                    "or {\"supported\": false}."
+                )},
+                {"role": "user", "content": json.dumps({
+                    "question": question,
+                    "quotes": [p["text"] for p in passages],
+                    "candidate_sentence": sentence,
+                }, ensure_ascii=False)},
+            ],
         )
-    if drafting and COMPLAINT_TOPIC.search(" ".join(facts)):
-        # An assistance request does not establish an allegation or decision to file.
-        decisions = re.findall(r"\b(?:inappropriate comments|formal complaint)\b", answer, re.I)
-        employee_text = " ".join([*facts, question]).casefold()
-        if any(decision.casefold() not in employee_text for decision in decisions):
-            return None
-    if privacy and re.search(r"\b(?:diagnos\w*|hospital\w*|mother)\b", answer, re.I):
-        return None
-    if re.search(r"\b(?:treated fairly|we will look into|i(?:'|’)ll let|i will tell|"
-                 r"must|required|entitled|eligible|guarantee\w*|according to|"
-                 r"policy (?:states|requires|allows|guarantees)|\d+)\b", answer, re.I):
-        return None
-    return answer or None
+        parsed = json.loads(result["message"]["content"])
+        return isinstance(parsed, dict) and parsed.get("supported") is True
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def draft_message(standalone, turns):
+    """Draft a message about what the user actually asked, with placeholders for missing facts."""
+    result = ollama.chat(
+        model=TEXT_MODEL,
+        keep_alive="15m",
+        options={"num_ctx": 4096, "num_predict": 180, "temperature": 0},
+        messages=[
+            {"role": "system", "content": (
+                "Write a ready-to-send message from the employee's perspective about what they actually asked. "
+                "Use placeholders in square brackets (such as [date], [amount], [recipient name]) for any missing facts. "
+                "Do not repeat the prompt or explain how to write it. "
+                "Do not invent policy rules, entitlements, numbers, deadlines, promises, or events."
+            )},
+            {"role": "user", "content": json.dumps({
+                "earlier_messages": [t["employee"] for t in turns[-2:]],
+                "request": standalone,
+            }, ensure_ascii=False)},
+        ],
+    )
+    return result["message"]["content"].strip() or "I couldn’t generate a draft right now. Please try again."
 
 
 @app.post("/ask")
@@ -473,7 +426,7 @@ def ask():
         return {"error": "Expected a JSON object."}, 400
     question = data.get("question")
     model = data.get("model")
-    if not isinstance(question, str) or not question.strip() or not isinstance(model, str) or (model not in MODELS and model != LEGACY_FAST_MODEL):
+    if not isinstance(question, str) or not question.strip() or not isinstance(model, str) or model not in MODELS:
         return {"error": "Type a question and pick a model."}, 400
     question = question.strip()[:500]
 
@@ -492,14 +445,6 @@ def ask():
             return {"error": "Invalid conversation text."}, 400
         if not is_social(previous):
             turns.append({"employee": previous[:500], "assistant": reply[:700]})
-    activity = GROUP_ACTIVITY.search(question)
-    refers_to_activity = re.search(r"\b(?:it|this|that|the activity|welfare activity|request approval)\b",
-                                  question, re.I)
-    if not activity and refers_to_activity and EXPENSE_REQUEST.search(question) and turns:
-        # A short booking or approval follow-up can refer to the last activity.
-        activity = GROUP_ACTIVITY.search(turns[-1]["employee"])
-        if not activity and len(turns) > 1 and EXPENSE_REQUEST.search(turns[-1]["employee"]):
-            activity = GROUP_ACTIVITY.search(turns[-2]["employee"])
 
     def generate():
         with lock:
@@ -509,7 +454,7 @@ def ask():
                     thanks = re.match(r"^(?:thanks|thank you|thx)\b", question, re.I)
                     yield json.dumps({"token": (
                         "You’re welcome." if thanks else
-                        "Hi, I’m SAR.AI. I can help you find IIMA staff policies or prepare a message to HR."
+                        "Hi, I’m AURA. I can help you find IIMA staff policies or prepare a message to HR."
                     )}) + "\n"
                     return
                 definition = definition_source(question)
@@ -518,208 +463,55 @@ def ask():
                     source = {"page": chunk["page"], "text": title}
                     yield json.dumps(verified_answer(f"{key} — {phrase}", [1], [source])) + "\n"
                     return
-                if DECLINE_REQUEST.search(question) and WORDING_REQUEST.search(question):
-                    yield json.dumps({"token": (
-                        "You could say:\n\n"
-                        "> Thanks for asking. I’ll pass, but I appreciate the invitation.\n\n"
-                        "If they ask again, you can keep it brief:\n\n"
-                        "> My answer is still no. I’d appreciate it if we left it there."
-                    )}) + "\n"
-                    return
-                if activity and re.search(r"\b(?:draft|write|compose|request approval)\b", question, re.I):
-                    yield json.dumps({"token": (
-                        "Subject: Request for approval for a staff activity\n\n"
-                        "Hello,\n\nCould you confirm whether a budget is available for "
-                        "[describe the activity] and who can approve it? "
-                        "The estimated cost is [amount or pending]. Please let me know "
-                        "what details you need before we make any bookings.\n\nThank you,\n[Your name]"
-                    )}) + "\n"
-                    return
-                if activity and EXPENSE_REQUEST.search(question) and not any(
-                    GROUP_ACTIVITY.search(c["text"]) and EXPENSE_REQUEST.search(c["text"])
-                    for c in chunks
-                ):
-                    yield json.dumps({"token": (
-                        "I couldn’t verify funding approval for this activity in the staff manual. "
-                        "You could send the proposed activity and estimated cost to your department "
-                        "administrator or HR and ask who can confirm the budget before you book."
-                    )}) + "\n"
-                    return
-                previous = " ".join(turn["employee"] for turn in turns[-2:])
-                scope = procedure_scope(question, previous)
-                if communication_request(question) and (
-                    scope is None
-                    or re.match(r"^(?:(?:can|could|would) you )?(?:please )?(?:draft|rewrite|compose|write)\b",
-                                question, re.I)
-                    or re.search(r"\b(?:ask for the reason|before filing|help me write|what can i ask)\b", question, re.I)
-                ):
-                    try:
-                        message = communication_reply(question, turns)
-                    except (ConnectionError, ollama.ResponseError):
-                        message = None
-                    if message:
-                        yield json.dumps({"token": message}) + "\n"
-                        return
-                    if not scope and not re.search(r"\b(?:draft|write|compose|rewrite)\b", question, re.I):
-                        yield json.dumps({"token": "What would you like help with next? You can leave out names."}) + "\n"
-                        return
-                if re.search(r"\bcarry forward all leave\b", question, re.I):
-                    yield json.dumps({"token": "Which type of leave are you asking about?"}) + "\n"
-                    return
-                if re.search(r"\bcurrent availability\b", question, re.I):
-                    yield json.dumps({"token": (
-                        "You could ask HR or the service directly whether there’s space available "
-                        "for the dates you need and how to register."
-                    )}) + "\n"
-                    return
-                if re.search(r"\b(?:separate benefit|current availability|home gym membership|"
-                             r"call it staff welfare|policy on that)\b", question, re.I):
-                    yield json.dumps({"token": (
-                        "I couldn’t verify that from the staff manual. "
-                        "Ask HR whether a separate arrangement applies to your situation."
-                    )}) + "\n"
-                    return
-                if re.match(r"^(?:(?:can|could|would) you )?(?:please )?(?:draft|rewrite|compose)\b", question, re.I):
-                    yield json.dumps({"token": (
-                        "Subject: Request for guidance\n\n"
-                        "Hello,\n\nCould we discuss [brief description of the situation]? "
-                        "I’d appreciate your guidance on [what you need help with].\n\n"
-                        "Thank you,\n[Your name]"
-                    )}) + "\n"
+
+                label, standalone, has_private_details = route_request(question, turns)
+                yield json.dumps({"status": "reviewing", "sensitive": label == "complaint"}) + "\n"
+
+                if label == "private_draft" or (label == "draft" and has_private_details):
+                    yield json.dumps({"token": PRIVATE_DRAFT_TEMPLATE}) + "\n"
                     return
 
-                yield json.dumps({"status": "reviewing"}) + "\n"
-                parts = re.split(r"[,;]?\s+and\s+(?=(?:do|does|can|what|how|when|where|who|is|are)\b)",
-                                 question, flags=re.I)
-                contextual = [" ".join(filter(None, [previous, parts[0] if i else "", part]))
-                              for i, part in enumerate(parts)]
-                if len(parts) > 1:
-                    try:
-                        rewrite = ollama.chat(model=LEGACY_FAST_MODEL, format="json",
-                            options={"num_ctx": 4096, "num_predict": 140, "temperature": 0},
-                            messages=[
-                                {"role": "system", "content": (
-                                    "Return a JSON object with queries, an array of one short search "
-                                    "phrase per listed question. Resolve pronouns from the full "
-                                    "request. Use staff manual terminology. Do not answer."
-                                )},
-                                {"role": "user", "content": json.dumps({"request": question, "parts": parts})},
-                            ])
-                        planned = json.loads(rewrite["message"]["content"]).get("queries")
-                        if isinstance(planned, list) and len(planned) == len(parts) and all(
-                            isinstance(q, str) and q.strip() for q in planned
-                        ):
-                            contextual = [q[:300] for q in planned]
-                    except (ollama.ResponseError, ValueError, TypeError, AttributeError):
-                        pass
-                vectors = embed(["search_query: " + q for q in [*parts, *contextual]])
-                search = clause_index()
-                passages = []
-                first_scope = ""
-                for i, part in enumerate(parts):
-                    scope = procedure_scope(part, " ".join((previous, parts[0] if i else "")))
-                    if not scope and i and first_scope and re.search(r"\b(?:it|that|they|those)\b", part, re.I):
-                        scope = first_scope
-                    if scope:
-                        planned = procedure_query(part, scope, previous)
-                        scoped = search.rank(planned, embed(["search_query: " + planned])[0], section=scope)
-                        if scope == "CHILDREN EDUCATION ALLOWANCE":
-                            eligibility = "recognised school eligibility admissible"
-                            eligibility_hits = search.rank(
-                                eligibility, embed(["search_query: " + eligibility])[0], section=scope
-                            )
-                            scoped = eligibility_hits[:1] + scoped[:1]
-                        limit = 3 if scope == "LEAVE AND ATTENDANCE" else 2
-                        for candidate, _, _ in scoped[:limit]:
-                            if candidate["text"] in manual_page(candidate["page"]):
-                                excerpt = {"page": candidate["page"], "text": complete_condition(
-                                    candidate["text"], candidate["page"]
-                                )}
-                                if excerpt not in passages:
-                                    passages.append(excerpt)
-                        if not first_scope:
-                            first_scope = scope
-                        continue
-                    direct = search.rank(part, vectors[i])
-                    combined = search.rank(contextual[i], vectors[len(parts) + i])
-                    if first_scope:
-                        scoped_query = f"{first_scope}. {contextual[i]}"
-                        combined = search.rank(scoped_query, embed(["search_query: " + scoped_query])[0])
-                    context_by_text = {hit["text"]: score for hit, score, _ in combined}
-                    direct_order = {hit["text"]: rank for rank, (hit, _, _) in enumerate(direct)}
-                    combined_order = {hit["text"]: rank for rank, (hit, _, _) in enumerate(combined)}
-                    candidates = {c["text"]: (c, score, lex) for c, score, lex in [*combined, *direct]}
-                    ranked = sorted(candidates.values(), key=lambda entry: (
-                        bool(first_scope and entry[0]["section"] == first_scope),
-                        1 / (60 + direct_order.get(entry[0]["text"], 60))
-                        + 1 / (60 + combined_order.get(entry[0]["text"], 60))
-                    ), reverse=True)
-                    accepted = []
-                    for candidate, score, lex in ranked:
-                        confidence = max(score, context_by_text.get(candidate["text"], 0))
-                        if confidence < 0.64 or (lex <= 0 and confidence < 0.73):
-                            continue
-                        if candidate["text"] not in manual_page(candidate["page"]):
-                            continue
-                        if accepted and (
-                            candidate["page"] != accepted[0]["page"]
-                            or candidate["section"] != accepted[0]["section"]
-                        ):
-                            continue
-                        accepted.append(candidate)
-                        if len(accepted) == (1 if len(parts) > 1 else 2):
-                            break
-                    if accepted and not first_scope:
-                        first_scope = accepted[0]["section"]
-                    for candidate in accepted:
-                        excerpt = {"page": candidate["page"], "text": candidate["text"]}
-                        if excerpt not in passages:
-                            passages.append(excerpt)
-                answer = ("I couldn’t confirm a policy answer to your question. "
-                          "Ask HR to confirm how the manual applies to your situation.")
-                named_items = re.findall(r"(?<=\s)[A-Z][a-z]+ +[A-Z][a-z]+\b", question)
-                if named_items and all(
-                    not any(name.casefold() in c["text"].casefold() for c in chunks)
-                    for name in named_items
-                ):
-                    # Avoid presenting unrelated rules as evidence about an unlisted item.
-                    passages = [c for c in passages if any(
-                        name.split()[0].casefold() in c["text"].casefold() for name in named_items
-                    )]
-                if activity and EXPENSE_REQUEST.search(question):
-                    terms = {word.rstrip("s") for word in words(activity[0])}
-                    passages = [c for c in passages if terms <= {
-                        word.rstrip("s") for word in words(c["text"])
-                    } and EXPENSE_REQUEST.search(c["text"])]
+                if label == "draft":
+                    yield json.dumps({"status": "preparing"}) + "\n"
+                    yield json.dumps({"token": draft_message(standalone, turns)}) + "\n"
+                    return
+
+                if label == "listen":
+                    yield json.dumps({"status": "preparing"}) + "\n"
+                    yield json.dumps({"token": reflect_briefly(question, turns)}) + "\n"
+                    return
+
+                if label == "unclear":
+                    yield json.dumps({"status": "preparing"}) + "\n"
+                    yield json.dumps({"token": ask_clarifying_question(question, turns)}) + "\n"
+                    return
+
+                passages = search_policy(standalone)
+                if label == "complaint":
+                    if passages:
+                        quotes = "\n\n".join(f"> {item['text']}" for item in passages)
+                        answer = CONSIDERATE_OPENING + "\n\nRelevant clauses from the staff manual\n\n" + quotes
+                        reply = verified_answer(answer, range(1, len(passages) + 1), passages)
+                    else:
+                        reply = {"token": CONSIDERATE_OPENING}
+                    yield json.dumps(reply) + "\n"
+                    return
+
+                # Default: policy
                 if passages:
+                    yield json.dumps({"status": "preparing"}) + "\n"
                     quotes = "\n\n".join(f"> {item['text']}" for item in passages)
-                    answer = "Relevant clauses from the staff manual\n\n" + quotes
-                    if re.search(r"\brelevant section\b", question, re.I) and any(
-                        "missed punch" in item["text"].lower() for item in passages
-                    ):
-                        sections = {
-                            c["section"] for c in search.clauses
-                            if c["text"] in {item["text"] for item in passages} and c["section"]
-                        }
-                        if sections:
-                            answer = "Manual section · " + ", ".join(sorted(sections)) + "\n\n" + quotes
-                    if re.search(r"\bwellness activity\b", question, re.I):
-                        answer += "\n\nYou could ask the Staff Welfare Committee whether it can help with your proposal."
-                    if re.search(r"\bwant to take more\b", question, re.I) and re.search(r"\bleave\b", previous, re.I):
-                        answer += "\n\nIf you need more time, you could ask HR which leave options apply to your situation."
-                    if procedure_scope(question, previous) == "DEFINITIONS (FOR THE PURPOSE OF CMGI)":
-                        answer = (
-                            "It’s understandable to feel uneasy. I can’t determine someone’s intent "
-                            "from a description alone. If you want support, you could ask HR privately "
-                            "about your options.\n\n" + answer
-                        )
+                    summary = summarize_quotes(standalone, passages)
+                    if verify_summary(summary, standalone, passages):
+                        answer = f"{summary}\n\nRelevant clauses from the staff manual\n\n{quotes}"
+                    else:
+                        answer = f"Relevant clauses from the staff manual\n\n{quotes}"
                     reply = verified_answer(answer, range(1, len(passages) + 1), passages)
-                elif not question.endswith("?") and not re.match(
-                    r"^(?:how|what|where|when|who|why|can|could|does?|is|are|will|tell)\b", question, re.I
-                ):
-                    reply = {"token": "What happened, and what would you like help with? You can leave out names."}
                 else:
-                    reply = {"token": answer}
+                    reply = {"token": (
+                        "I couldn’t confirm a policy answer to your question. "
+                        "Ask HR to confirm how the manual applies to your situation."
+                    )}
                 yield json.dumps(reply) + "\n"
             except ConnectionError:
                 yield json.dumps({"error": "Cannot reach local Ollama. Start Ollama and retry."}) + "\n"

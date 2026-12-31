@@ -18,13 +18,14 @@ Run these commands from the project folder. Start the Ollama desktop app first.
 
 ```powershell
 ollama pull nomic-embed-text
+ollama pull qwen2.5:7b
 py -m venv venv
 .\venv\Scripts\python -m pip install -r requirements.txt
 $env:HR_PASSWORD = Read-Host "Choose a long local password"
 .\venv\Scripts\python app.py
 ```
 
-Open http://127.0.0.1:5000 and sign in with any username and the password you chose. Phase 0 uses only the embedding model for policy lookup. If Ollama does not respond, run `ollama serve` in a separate PowerShell window.
+Open http://127.0.0.1:5000 and sign in with any username and the password you chose. Required Ollama models: `nomic-embed-text` (for embeddings) and `qwen2.5:7b` (for routing and text). If Ollama does not respond, run `ollama serve` in a separate PowerShell window.
 The app finds the included `HR Policy Manual 2026_20.03.26.pdf` automatically and falls back to `manual.pdf`. To use another authorized PDF, set `$env:HR_MANUAL_PATH` to its absolute path before starting the app. The first run builds the index and may take a while. Indexes from earlier versions rebuild automatically.
 
 Policy lookup displays verbatim excerpts checked against the active PDF. Unsupported or weakly matched questions receive a referral to HR. For communication requests, a local model can draft wording from the conversation. The app screens for policy claims, promises of action, and medical details when the employee asks to omit them. The local clause index is built on the first policy request and rebuilt when the manual changes.

@@ -1,4 +1,6 @@
 *.pdf
+*.jsonl
+*scorecard*
 index.json
 index.tmp
 phase1-raw-review.jsonl
